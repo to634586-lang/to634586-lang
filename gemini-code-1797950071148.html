@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>搖搖島 3D（單檔可玩版）</title>
+  <style>
+    :root {
+      --bg: #171210; --panel: #241b17; --panel2: #33251f;
+      --text: #fff7ed; --muted: #d6c3b5; --accent: #f59e0b; --ok: #34d399; --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; background: var(--bg); color: var(--text); font-family: "Noto Sans TC", system-ui, sans-serif; overflow: hidden; }
+    .app { display: grid; grid-template-columns: 1fr 380px; width: 100%; height: 100%; }
+    #view { width: 100%; height: 100%; }
+    aside { background: var(--panel); border-left: 1px solid rgba(255,255,255,.12); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    h1 { margin: 0; font-size: 18px; }
+    .pills { display: flex; gap: 6px; }
+    .pill { background: var(--panel2); border-radius: 8px; padding: 5px 8px; font-size: 12px; text-align: center; }
+    .pill b { display: block; font-size: 13px; color: var(--accent); }
+    .box { background: var(--panel2); border-radius: 10px; padding: 9px; }
+    .box-title { font-size: 12px; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .bar { height: 7px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; margin-bottom: 6px; }
+    #pBar { height: 100%; width: 100%; background: var(--ok); transition: width .2s linear, background .2s; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+    button { cursor: pointer; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--text); border-radius: 7px; padding: 6px 7px; font-size: 12px; }
+    button:hover:not(:disabled) { background: rgba(255,255,255,.14); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.on { border-color: var(--accent); background: rgba(245,158,11,.28); font-weight: 700; }
+    .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .primary { background: var(--accent); color: #1b120b; font-weight: 700; border: none; }
+    #msg { font-size: 12px; color: #fde68a; min-height: 18px; text-align: center; }
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; grid-template-rows: 44vh 56vh; }
+      aside { border-left: none; border-top: 1px solid rgba(255,255,255,.12); }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+<div class="app">
+  <div id="view"></div>
+  <aside>
+    <div class="top">
+      <h1>搖搖島 3D</h1>
+      <div class="pills">
+        <div class="pill">營收<b id="money">$100</b></div>
+        <div class="pill">分數<b id="score">0</b></div>
+        <div class="pill">時間<b id="timer">10:00</b></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="box-title"><span>目前訂單</span><span id="pText">100%</span></div>
+      <div class="bar"><div id="pBar"></div></div>
+      <div id="order" style="font-size:13px;line-height:1.5;"></div>
+    </div>
+
+    <div class="box"><div class="box-title"><span>1. 茶底</span></div><div id="teas" class="grid"></div></div>
+    <div class="box"><div class="box-title"><span>2. 調料（可複選）</span></div><div id="mods" class="grid"></div></div>
+    <div class="box"><div class="box-title"><span>3. 配料（可複選）</span></div><div id="tops" class="grid"></div></div>
+
+    <div class="actions">
+      <button id="shakeBtn">搖杯</button>
+      <button id="sealBtn">封膜</button>
+      <button id="serveBtn" class="primary">出餐</button>
+      <button id="clearBtn">重做</button>
+    </div>
+
+    <div class="box"><div class="box-title"><span>升級</span></div><div id="ups" class="grid"></div></div>
+    <div id="msg">拖曳可轉動 3D 視角；照訂單組裝後搖杯、封膜再出餐！</div>
+  </aside>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const TEAS = {
+  black:   { name: '紅茶',       color: 0x6b2710, price: 35 },
+  jasmine: { name: '茉香綠茶',   color: 0xc9d46a, price: 35 },
+  oolong4:  { name: '四季春青茶', color: 0x9ab84b, price: 40 },
+  golden:  { name: '黃金烏龍',   color: 0x9c5a1c, price: 45 },
+};
+const MODS = {
+  creamer:  { name: '奶精',   color: 0xf3e5d0, price: 10, role: 'mix' },
+  milk:     { name: '鮮奶',   color: 0xfffaf0, price: 20, role: 'mix' },
+  lemon:    { name: '檸檬汁', color: 0xf6e05e, price: 15, role: 'mix' },
+  yogurt:   { name: '優格',   color: 0xf7f4eb, price: 20, role: 'layer' },
+  icecream: { name: '冰淇淋', color: 0xfff3c4, price: 25, role: 'top' },
+};
+const TOPS = {
+  taro:     { name: '芋圓',   color: 0xb794f4, price: 15, shape: 'cube',     s: 1.0 },
+  pearl:    { name: '珍珠',   color: 0x1c1917, price: 10, shape: 'sphere',   s: 0.75 },
+  boba:     { name: '波霸',   color: 0x111111, price: 12, shape: 'sphere',   s: 1.1 },
+  grass:    { name: '仙草',   color: 0x291d18, price: 12, shape: 'cube',     s: 1.0 },
+  aloe:     { name: '蘆薈',   color: 0xa7f3d0, price: 15, shape: 'cube',     s: 0.85 },
+  pudding:  { name: '布丁',   color: 0xf6ad55, price: 18, shape: 'cylinder', s: 1.0 },
+  fonguo:   { name: '粉粿',   color: 0xfacc15, price: 15, shape: 'cube',     s: 1.05 },
+  coconut:  { name: '椰果',   color: 0xf8fafc, price: 12, shape: 'cube',     s: 0.75 },
+  aiyu:     { name: '愛玉',   color: 0xfde047, price: 15, shape: 'cube',     s: 0.95 },
+  icecream: { name: '冰淇淋', color: 0xfff3c4, price: 25, shape: 'scoop',    s: 1.0 },
+};
+const UPS = [
+  { id: 'shaker', name: '搖杯機 +25%小費', cost: 120 },
+  { id: 'cooler', name: '保鮮槽 -35%掉耐心', cost: 180 },
+  { id: 'brand',  name: '招牌燈 +30%售價', cost: 260 },
+];
+
+const view = document.getElementById('view');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1b1411);
+const camera = new THREE.PerspectiveCamera(42, view.clientWidth / view.clientHeight, 0.1, 100);
+camera.position.set(0, 5.2, 8.2);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(view.clientWidth, view.clientHeight);
+view.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.4, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xfff5eb, 1.2));
+const dir = new THREE.DirectionalLight(0xffedd5, 1.8);
+dir.position.set(5, 10, 6);
+scene.add(dir);
+
+const counter = new THREE.Mesh(new THREE.BoxGeometry(9, 0.5, 5), new THREE.MeshStandardMaterial({ color: 0x4a3225 }));
+counter.position.y = -0.25;
+scene.add(counter);
+
+const cup = new THREE.Group();
+scene.add(cup);
+const shell = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.95, 0.72, 2.3, 24, 1, true),
+  new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+);
+shell.position.y = 1.15;
+cup.add(shell);
+
+const liquidMat = new THREE.MeshStandardMaterial({ color: 0x6b2710, transparent: true, opacity: 0.85 });
+const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.68, 1.85, 24), liquidMat);
+liquid.position.y = 0.96;
+liquid.visible = false;
+cup.add(liquid);
+
+const topsGroup = new THREE.Group();
+cup.add(topsGroup);
+
+const lid = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.99, 0.99, 0.08, 24),
+  new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.72 })
+);
+lid.position.y = 2.32;
+lid.visible = false;
+cup.add(lid);
+
+const state = {
+  money: 100, score: 0, timeLeft: 600, patience: 100,
+  shaken: false, sealed: false, shakeTimer: 0,
+  ups: new Set(),
+  recipe: { tea: null, mods: [], tops: [] },
+  order: null,
+};
+
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+const toast = (m) => { document.getElementById('msg').textContent = m; };
+
+function newOrder() {
+  const tea = pick(Object.keys(TEAS));
+  const mods = Math.random() < 0.7 ? [pick(Object.keys(MODS))] : [];
+  const topKeys = Object.keys(TOPS);
+  const tops = [pick(topKeys)];
+  if (Math.random() < 0.35) {
+    const second = pick(topKeys);
+    if (!tops.includes(second)) tops.push(second);
+  }
+  state.order = { tea, mods, tops };
+  state.patience = 100;
+  document.getElementById('order').innerHTML =
+    `茶底：<b>${TEAS[tea].name}</b><br>` +
+    `調料：<b>${mods.map(k => MODS[k].name).join('、') || '無'}</b><br>` +
+    `配料：<b>${tops.map(k => TOPS[k].name).join('、') || '無'}</b>`;
+}
+
+function syncCup() {
+  if (state.recipe.tea) {
+    const c = new THREE.Color(TEAS[state.recipe.tea].color);
+    for (const k of state.recipe.mods) {
+      const m = MODS[k];
+      if (m && m.role !== 'top') c.lerp(new THREE.Color(m.color), m.role === 'layer' ? 0.25 : 0.45);
+    }
+    liquidMat.color.copy(c);
+    liquid.visible = true;
+  } else liquid.visible = false;
+
+  while (topsGroup.children.length) topsGroup.remove(topsGroup.children[0]);
+  state.recipe.tops.forEach((k, idx) => {
+    const t = TOPS[k];
+    if (!t) return;
+    if (t.shape === 'scoop') {
+      const sc = new THREE.Mesh(new THREE.SphereGeometry(0.54, 16, 12), new THREE.MeshStandardMaterial({ color: t.color }));
+      sc.position.y = 2.48;
+      topsGroup.add(sc);
+      return;
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + idx * 0.5;
+      const r = 0.22 + (i % 2) * 0.25;
+      const geo = t.shape === 'sphere' ? new THREE.SphereGeometry(0.11 * t.s, 8, 8)
+        : t.shape === 'cylinder' ? new THREE.CylinderGeometry(0.14, 0.14, 0.18, 10)
+        : new THREE.BoxGeometry(0.18 * t.s, 0.14 * t.s, 0.18 * t.s);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: t.color }));
+      m.position.set(Math.cos(a) * r, 0.25 + idx * 0.14 + (i % 3) * 0.05, Math.sin(a) * r);
+      topsGroup.add(m);
+    }
+  });
+  if (state.recipe.mods.includes('icecream') && !state.recipe.tops.includes('icecream')) {
+    const sc = new THREE.Mesh(new THREE.SphereGeometry(0.52, 16, 12), new THREE.MeshStandardMaterial({ color: MODS.icecream.color }));
+    sc.position.y = 2.46;
+    topsGroup.add(sc);
+  }
+  lid.visible = state.sealed;
+
+  document.querySelectorAll('[data-tea]').forEach(b => b.classList.toggle('on', b.dataset.tea === state.recipe.tea));
+  document.querySelectorAll('[data-mod]').forEach(b => b.classList.toggle('on', state.recipe.mods.includes(b.dataset.mod)));
+  document.querySelectorAll('[data-top]').forEach(b => b.classList.toggle('on', state.recipe.tops.includes(b.dataset.top)));
+}
+
+function makeBtns(elId, obj, attr, multi) {
+  const wrap = document.getElementById(elId);
+  Object.values(obj).forEach(item => {
+    const b = document.createElement('button');
+    b.textContent = `${item.name} $${item.price}`;
+    b.dataset[attr] = item.id;
+    b.onclick = () => {
+      if (!multi) state.recipe.tea = item.id;
+      else {
+        const list = state.recipe[attr === 'mod' ? 'mods' : 'tops'];
+        const i = list.indexOf(item.id);
+        if (i >= 0) list.splice(i, 1); else list.push(item.id);
+      }
+      syncCup();
+    };
+    wrap.appendChild(b);
+  });
+}
+
+makeBtns('teas', TEAS, 'tea', false);
+makeBtns('mods', MODS, 'mod', true);
+makeBtns('tops', TOPS, 'top', true);
+
+const upWrap = document.getElementById('ups');
+UPS.forEach(u => {
+  const b = document.createElement('button');
+  b.textContent = `${u.name} ($${u.cost})`;
+  b.onclick = () => {
+    if (state.ups.has(u.id) || state.money < u.cost) return;
+    state.money -= u.cost;
+    state.ups.add(u.id);
+    b.disabled = true;
+    b.textContent = `${u.name} (已買)`;
+    toast(`升級完成：${u.name}`);
+  };
+  upWrap.appendChild(b);
+});
+
+const resetCup = () => { state.recipe = { tea: null, mods: [], tops: [] }; state.shaken = false; state.sealed = false; syncCup(); };
+document.getElementById('shakeBtn').onclick = () => { if (!state.recipe.tea) return toast('先選茶底！'); state.shaken = true; state.shakeTimer = 0.45; toast('搖杯完成！'); };
+document.getElementById('sealBtn').onclick = () => { if (!state.recipe.tea) return toast('先選茶底！'); state.sealed = true; syncCup(); toast('封膜完成！'); };
+document.getElementById('clearBtn').onclick = () => { resetCup(); toast('已重做'); };
+document.getElementById('serveBtn').onclick = () => {
+  const o = state.order, r = state.recipe;
+  const ok = r.tea === o.tea && sameSet(r.mods, o.mods) && sameSet(r.tops, o.tops) && state.sealed;
+  if (ok) {
+    const earn = Math.round(TEAS[r.tea].price * (state.ups.has('brand') ? 1.3 : 1) + (state.shaken ? 15 : 0) * (state.ups.has('shaker') ? 1.25 : 1));
+    state.money += earn; state.score += 100;
+    toast(`出餐滿分！+$${earn}`);
+  } else {
+    state.score = Math.max(0, state.score - 20);
+    toast('配方或封膜不對，扣 20 分！');
+  }
+  resetCup(); newOrder();
+};
+
+newOrder();
+syncCup();
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (state.timeLeft > 0) {
+    state.timeLeft = Math.max(0, state.timeLeft - dt);
+    state.patience -= (state.ups.has('cooler') ? 1.3 : 2.0) * dt;
+    if (state.patience <= 0) { state.score = Math.max(0, state.score - 30); toast('客人等太久走了！'); newOrder(); }
+  }
+  if (state.shakeTimer > 0) {
+    state.shakeTimer = Math.max(0, state.shakeTimer - dt);
+    cup.position.x = Math.sin(state.shakeTimer * 65) * 0.16;
+    cup.rotation.z = Math.cos(state.shakeTimer * 55) * 0.12;
+  } else { cup.position.x = 0; cup.rotation.z = 0; }
+
+  document.getElementById('money').textContent = `$${state.money}`;
+  document.getElementById('score').textContent = `${state.score}`;
+  const m = String(Math.floor(state.timeLeft / 60)).padStart(2, '0');
+  const s = String(Math.floor(state.timeLeft % 60)).padStart(2, '0');
+  document.getElementById('timer').textContent = `${m}:${s}`;
+  const p = Math.max(0, state.patience);
+  document.getElementById('pText').textContent = `${Math.round(p)}%`;
+  const bar = document.getElementById('pBar');
+  bar.style.width = `${p}%`;
+  bar.style.background = p > 50 ? 'var(--ok)' : p > 25 ? 'var(--accent)' : 'var(--bad)';
+
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+window.addEventListener('resize', () => {
+  camera.aspect = view.clientWidth / view.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(view.clientWidth, view.clientHeight);
+});
+</script>
+</body>
+</html>
